@@ -1125,7 +1125,7 @@ function createCard(item) {
     add('主祀', item.deity, 'deity');
     add('地址', item.address, 'address');
     if (item.phone) card.append(cardField('電話', phoneValue(item.phone), 'phone'));
-    if (lanternSoon(item)) add('元宵資訊', [item.lanternTheme, item.lanternDates, item.lanternTime, item.lanternContent].filter(Boolean).join('｜'), 'lantern');
+    if (lanternSoon(item)) add('元宵資訊', [item.lanternTheme, item.lanternFeature, item.lanternDates, item.lanternTime, item.lanternContent].filter(Boolean).join('｜'), 'lantern');
   } else if (kind === 'store') {
     add('地址', item.address, 'address');
     if (item.phone) card.append(cardField('電話', phoneValue(item.phone), 'phone'));
@@ -2287,8 +2287,17 @@ const DETAIL_SOURCES = {
     parse: ([name, lat, lng, desc]) => ({ name, lat, lng, data: { desc } }) },
   store: { tabId: '1777099957', columns: 'D,G,H,K', required: 'D',
     parse: ([name, lat, lng, hours]) => ({ name, lat, lng, data: { hours } }) },
-  temple: { tabId: '2137991614', columns: 'C,D,G,H,J,L,N,O,P', required: 'C',
-    parse: ([name, deity, lat, lng, pic, lanternTheme, lanternDates, lanternTime, lanternContent]) => ({ name, lat, lng, data: { deity, pic, lanternTheme, lanternDates, lanternTime, lanternContent } }) },
+  /* 廟宇元宵欄位：L 元宵主題、M 元宵特色、N 元宵活動日期範圍、O 元宵活動時間、P 元宵活動內容、Q 元宵活動DM、
+     R 參加政府單位活動、S 政府活動名稱、T 政府活動日期範圍、U 政府活動時間、V 政府活動內容（兩個以上單位用「｜」隔開） */
+  temple: { tabId: '2137991614', columns: 'C,D,G,H,J,L,M,N,O,P,Q,R,S,T,U,V', required: 'C',
+    parse: ([name, deity, lat, lng, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, content, lanternDm, govUnit, govName, govDates, govTime, govContent]) => {
+      const sp = v => String(v || '').split(/[｜|│]/).map(x => x.trim());
+      const N = sp(govName), D = sp(govDates), T = sp(govTime), C = sp(govContent);
+      const gov = String(govUnit || '').split(/[、,，|｜│]/).map(x => x.trim()).filter(Boolean)
+        .map((u, i) => N[i] && !/[-－]/.test(u) ? [D[i], T[i], N[i] + (C[i] ? `（${C[i]}）` : '')].filter(Boolean).join(' ') : '').filter(Boolean);
+      const lanternContent = [content, ...gov].filter(Boolean).join('｜');
+      return { name, lat, lng, data: { deity, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, lanternContent, lanternDm, govUnit, govName, govDates, govTime, govContent } };
+    } },
 };
 
 async function loadRouteItems() {
