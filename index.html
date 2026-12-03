@@ -2288,15 +2288,15 @@ const DETAIL_SOURCES = {
   store: { tabId: '1777099957', columns: 'D,G,H,K', required: 'D',
     parse: ([name, lat, lng, hours]) => ({ name, lat, lng, data: { hours } }) },
   /* 廟宇元宵欄位：L 元宵主題、M 元宵特色、N 元宵活動日期範圍、O 元宵活動時間、P 元宵活動內容、Q 元宵活動DM、
-     R 參加政府單位活動、S 政府活動名稱、T 政府活動日期範圍、U 政府活動時間、V 政府活動內容（兩個以上單位用「｜」隔開） */
-  temple: { tabId: '2137991614', columns: 'C,D,G,H,J,L,M,N,O,P,Q,R,S,T,U,V', required: 'C',
-    parse: ([name, deity, lat, lng, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, content, lanternDm, govUnit, govName, govDates, govTime, govContent]) => {
+     R 參加政府單位活動、S 政府活動名稱、T 政府活動日期範圍、U 政府活動時間、V 政府活動內容（兩個以上單位用「｜」隔開）、W 政府活動DM */
+  temple: { tabId: '2137991614', columns: 'C,D,G,H,J,L,M,N,O,P,Q,R,S,T,U,V,W', required: 'C',
+    parse: ([name, deity, lat, lng, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, content, lanternDm, govUnit, govName, govDates, govTime, govContent, govDm]) => {
       const sp = v => String(v || '').split(/[｜|│]/).map(x => x.trim());
       const N = sp(govName), D = sp(govDates), T = sp(govTime), C = sp(govContent);
       const gov = String(govUnit || '').split(/[、,，|｜│]/).map(x => x.trim()).filter(Boolean)
         .map((u, i) => N[i] && !/[-－]/.test(u) ? [D[i], T[i], N[i] + (C[i] ? `（${C[i]}）` : '')].filter(Boolean).join(' ') : '').filter(Boolean);
       const lanternContent = [content, ...gov].filter(Boolean).join('｜');
-      return { name, lat, lng, data: { deity, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, lanternContent, lanternDm, govUnit, govName, govDates, govTime, govContent } };
+      return { name, lat, lng, data: { deity, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, lanternContent, lanternDm, govUnit, govName, govDates, govTime, govContent, govDm } };
     } },
 };
 
