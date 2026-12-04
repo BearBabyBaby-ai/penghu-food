@@ -661,7 +661,7 @@ const expandedRegions = new Set();
 // 電腦端登入後可切換修改的資料類別
 const datasets = new Map([
   ['food', '美食'], ['spot', '景點'], ['temple', '廟宇'], ['store', '其他店家'],
-  ['tour', '行程業者'], ['port', '港口・遊客中心'], ['speed', '測速與科技執法'], ['route', '路線'],
+  ['tour', '行程業者'], ['port', '港口'], ['gov', '公務單位'], ['speed', '測速與科技執法'], ['route', '路線'],
   ['tide', '各地區潮汐']
 ]);
 let dataset = 'food';
@@ -2326,6 +2326,19 @@ const DETAIL_SOURCES = {
     } },
 };
 
+const DIRECT_LISTS = {
+  port: { tabId: '777001', columns: '區域(鄉市),區域(村里),主類別,次類別,景點名稱,地址,Latitude,Longitude,完整網址', required: '景點名稱' },
+  gov: { tabId: '777030', columns: '區域(鄉市),區域(村里),主類別,次類別,名稱,地址,Latitude,Longitude,完整網址,電話', required: '名稱' }
+};
+async function loadDirectList(key) {
+  const src = DIRECT_LISTS[key];
+  const rows = await fetchSheetRows({ tabId: src.tabId, columns: src.columns, requiredColumn: src.required });
+  return rows.map((row, i) => {
+    const [town, village, category, subtype, name, address, lat, lng, url, phone] =
+      Array.from({ length: 10 }, (_, col) => String(row?.c?.[col]?.v ?? row?.c?.[col]?.f ?? '').trim());
+    return { row: i + 2, region: [town, village].filter(Boolean).join('／'), category, subtype, name, address, lat, lng, url, phone };
+  }).filter(r => r.name);
+}
 async function loadRouteItems() {
   // 保留表格原列號，讓同名的起終點各自對應到正確的資料列。
   const rows = await fetchSheetRows({ tabId: '987631001', columns: 'A,C,D,E,F,G,H,I,J,M,O' });
@@ -2444,6 +2457,11 @@ async function switchDataset(key) {
       let items;
       if (key === 'route') {
         items = await loadRouteItems();
+      } else if (DIRECT_LISTS[key]) {
+        /* 港口、公務單位：直接照欄位名稱讀試算表（工作表改名、搬欄位都不影響） */
+        items = mapSheetData(key, await loadDirectList(key));
+        if (key === 'gov') items.forEach(it => { it.readOnly = true; });
+        if (DETAIL_SOURCES[key]) mergeDetails(key, items, await loadDatasetDetails(key).catch(() => ({ full: new Map(), byName: new Map() })));
       } else {
         const result = await callBackend({ action: 'list', sheet: key, idToken: editor.token });
         if (!result.ok) throw new Error(result.error || '讀取失敗');
