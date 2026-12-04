@@ -564,8 +564,8 @@ const desktop = window.matchMedia('(min-width: 900px)');
 const foodSheet = {
   spreadsheetId: '1LOr4_3ugTHvTIi4UIfgVz2atVFh2K32zh7YKrrHxTwk',
   tabId: '1582663006',
-  columns: 'A,B,C,D,E,F,G,H,I,K,L,N',
-  requiredColumn: 'D'
+  columns: '區域(鄉市),主類別,類別,名稱,代表餐食／服務,推薦菜色／行程,電話,地址,營業時間,Latitude,Longitude,完整網址',
+  requiredColumn: '名稱'
 };
 // 村里定位只讀景點、廟宇、其他店家的鄉市、村里及經緯度。
 const villageTabs = ['2085392869', '2137991614', '1777099957'];
@@ -747,13 +747,14 @@ let sheetRequestId = Date.now() % 1000000000;
 // 固定回應函式可安全忽略逾時後才到達的回應。
 window.penghuFoodSheetReply = response => sheetReplies.get(String(response?.reqId))?.(response);
 
-function fetchSheetRows({ tabId, columns, requiredColumn, spreadsheetId }) {
+// 試算表查詢（gviz）；回傳整張 table
+function gvizTable(spreadsheetId, tabId, tq) {
   return new Promise((resolve, reject) => {
     const requestId = String(++sheetRequestId);
     const query = new URL('https://docs.google.com/spreadsheets/d/' + (spreadsheetId || foodSheet.spreadsheetId) + '/gviz/tq');
     query.searchParams.set('gid', tabId);
     query.searchParams.set('headers', '1');
-    query.searchParams.set('tq', 'select ' + columns + (requiredColumn ? ' where ' + requiredColumn + ' is not null' : ''));
+    query.searchParams.set('tq', tq);
     query.searchParams.set('tqx', 'out:json;responseHandler:penghuFoodSheetReply;reqId:' + requestId);
 
     const script = document.createElement('script');
@@ -761,26 +762,52 @@ function fetchSheetRows({ tabId, columns, requiredColumn, spreadsheetId }) {
     script.src = query.href;
     const timeout = window.setTimeout(() => finish(new Error('讀取逾時')), 15000);
 
-    function finish(error, rows) {
+    function finish(error, table) {
       window.clearTimeout(timeout);
       sheetReplies.delete(requestId);
       script.remove();
       if (error) reject(error);
-      else resolve(rows);
+      else resolve(table);
     }
 
     sheetReplies.set(requestId, response => {
       const table = response.table;
-      if (response.status === 'error' || !Array.isArray(table?.rows) ||
-          table.cols?.length !== columns.split(',').length) {
-        finish(new Error('資料格式無法讀取'));
-      } else {
-        finish(null, table.rows);
-      }
+      if (response.status === 'error' || !Array.isArray(table?.rows)) finish(new Error('資料格式無法讀取'));
+      else finish(null, table);
     });
     script.addEventListener('error', () => finish(new Error('無法連線')), { once: true });
     document.head.append(script);
   });
+}
+
+// 欄位一律照試算表第一列的欄位名稱找（試算表新增、搬移欄位也不會讀錯）；
+// 名稱寫法：完整名稱，或以「*」結尾表示開頭相同即可（例：元宵活動日期範圍*）
+const sheetHeaderCache = new Map();
+async function sheetColumnLetters(spreadsheetId, tabId, names) {
+  const key = (spreadsheetId || foodSheet.spreadsheetId) + '|' + tabId;
+  if (!sheetHeaderCache.has(key)) {
+    sheetHeaderCache.set(key, gvizTable(spreadsheetId, tabId, 'select * limit 0')
+      .then(table => (table.cols || []).map(c => ({ id: c.id, label: String(c.label || '').trim() })))
+      .catch(error => { sheetHeaderCache.delete(key); throw error; }));
+  }
+  const cols = await sheetHeaderCache.get(key);
+  return names.map(name => {
+    const prefix = name.endsWith('*') ? name.slice(0, -1) : '';
+    const hit = cols.find(c => prefix ? c.label.startsWith(prefix) : c.label === name);
+    if (!hit) throw new Error('找不到欄位：' + name);
+    return hit.id;
+  });
+}
+
+// columns 可寫欄位名稱（用「,」隔開）；仍相容舊的欄位字母寫法
+async function fetchSheetRows({ tabId, columns, requiredColumn, spreadsheetId }) {
+  const names = columns.split(',').map(x => x.trim());
+  const byLetter = names.every(x => /^[A-Z]{1,2}$/.test(x)) && (!requiredColumn || /^[A-Z]{1,2}$/.test(requiredColumn));
+  const letters = byLetter ? names : await sheetColumnLetters(spreadsheetId, tabId, names);
+  const required = !requiredColumn ? '' : byLetter ? requiredColumn : (await sheetColumnLetters(spreadsheetId, tabId, [requiredColumn]))[0];
+  const table = await gvizTable(spreadsheetId, tabId, 'select ' + letters.join(',') + (required ? ' where ' + required + ' is not null' : ''));
+  if (table.cols?.length !== letters.length) throw new Error('資料格式無法讀取');
+  return table.rows;
 }
 
 function sheetCellText(cell) {
@@ -873,7 +900,7 @@ async function loadFood() {
 
   const [storeResult, ...villageResults] = await Promise.allSettled([
     fetchSheetRows(foodSheet),
-    ...villageTabs.map(tabId => fetchSheetRows({ tabId, columns: 'A,B,G,H', requiredColumn: 'B' }))
+    ...villageTabs.map(tabId => fetchSheetRows({ tabId, columns: '區域(鄉市),區域(村里),Latitude,Longitude', requiredColumn: '區域(村里)' }))
   ]);
   if (storeResult.status !== 'fulfilled') {
     byId('results-count').textContent = '讀取失敗';
@@ -2200,8 +2227,8 @@ function routePoint(name, lat, lng, extra) {
 async function loadRouteExtras() {
   const cellOf = (row, i) => row?.c?.[i];
   const text = cell => String(cell?.v ?? cell?.f ?? '').trim();
-  const ports = await fetchSheetRows({ tabId: '777001', columns: 'B,E,G,H', requiredColumn: 'E' });
-  const spots = await fetchSheetRows({ tabId: '2085392869', columns: 'B,E,G,H', requiredColumn: 'E' });
+  const ports = await fetchSheetRows({ tabId: '777001', columns: '區域(村里),景點名稱,Latitude,Longitude', requiredColumn: '景點名稱' });
+  const spots = await fetchSheetRows({ tabId: '2085392869', columns: '區域(村里),景點名稱,Latitude,Longitude', requiredColumn: '景點名稱' });
   const find = pattern => ports.map(r => ({ name: text(cellOf(r, 1)), lat: cellOf(r, 2)?.v, lng: cellOf(r, 3)?.v })).find(r => pattern.test(r.name));
   const maGong = find(/^南海觀光碼頭$/), jibeiPort = find(/^吉貝碼頭$|^吉貝港$/);
   const jibei = spots.map(r => ({ village: text(cellOf(r, 0)), name: text(cellOf(r, 1)), lat: cellOf(r, 2)?.v, lng: cellOf(r, 3)?.v }))
@@ -2277,19 +2304,18 @@ function directionDeg(text) {
 
 // 測速、行程業者、路線的完整欄位，從公開的試算表分頁補上（修改仍走原本的寫回流程）
 const DETAIL_SOURCES = {
-  speed: { tabId: '777020', columns: 'A,B,C,E,F,G,H,I,J,K', required: 'C',
+  speed: { tabId: '777020', columns: '類型,設備編號,設置地點,緯度,經度,速限,拍攝方向,取締項目,科技執法種類,管轄分局', required: '設置地點',
     parse: ([type, no, name, lat, lng, speed, dir, items, tech, unit]) => ({ name, lat, lng, type, data: { no, speed, dir, items, tech, unit } }) },
   tour: { tabId: '1358738412', columns: 'D,E,F,H,I,J,P', required: 'D',
     parse: ([name, dish, picks, phone, address, hours, tourType]) => ({ name, data: { dish, picks, phone, address, hours, tourType } }) },
-  spot: { tabId: '2085392869', columns: 'E,G,H,J,L', required: 'E',
+  spot: { tabId: '2085392869', columns: '景點名稱,Latitude,Longitude,圖資來源,簡易說明', required: '景點名稱',
     parse: ([name, lat, lng, pic, desc]) => ({ name, lat, lng, data: { pic, desc } }) },
-  port: { tabId: '777001', columns: 'E,G,H,L', required: 'E',
+  port: { tabId: '777001', columns: '景點名稱,Latitude,Longitude,簡易說明', required: '景點名稱',
     parse: ([name, lat, lng, desc]) => ({ name, lat, lng, data: { desc } }) },
-  store: { tabId: '1777099957', columns: 'D,G,H,K', required: 'D',
+  store: { tabId: '1777099957', columns: '名稱,Latitude,Longitude,營業時間', required: '名稱',
     parse: ([name, lat, lng, hours]) => ({ name, lat, lng, data: { hours } }) },
-  /* 廟宇元宵欄位：L 元宵主題、M 元宵特色、N 元宵活動日期範圍、O 元宵活動時間、P 元宵活動內容、Q 元宵活動DM、
-     R 參加政府單位活動、S 政府活動名稱、T 政府活動日期範圍、U 政府活動時間、V 政府活動內容（兩個以上單位用「｜」隔開）、W 政府活動DM */
-  temple: { tabId: '2137991614', columns: 'C,D,G,H,J,L,M,N,O,P,Q,R,S,T,U,V,W', required: 'C',
+  /* 廟宇元宵欄位照欄位名稱讀（元宵主題～政府活動DM；兩個以上單位用「｜」隔開） */
+  temple: { tabId: '2137991614', columns: '廟宇名稱,主祀,Latitude,Longitude,圖資來源,元宵主題,元宵特色,元宵活動日期範圍*,元宵活動時間,元宵活動內容,元宵活動DM,參加政府單位活動*,政府活動名稱,政府活動日期範圍,政府活動時間,政府活動內容,政府活動DM', required: '廟宇名稱',
     parse: ([name, deity, lat, lng, pic, lanternTheme, lanternFeature, lanternDates, lanternTime, content, lanternDm, govUnit, govName, govDates, govTime, govContent, govDm]) => {
       const sp = v => String(v || '').split(/[｜|│]/).map(x => x.trim());
       const N = sp(govName), D = sp(govDates), T = sp(govTime), C = sp(govContent);
